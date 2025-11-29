@@ -40,6 +40,7 @@ import org.thoughtcrime.securesms.components.mention.MentionValidatorWatcher;
 import org.thoughtcrime.securesms.components.spoiler.SpoilerRendererDelegate;
 import org.thoughtcrime.securesms.conversation.MessageSendType;
 import org.thoughtcrime.securesms.conversation.MessageStyler;
+import org.thoughtcrime.securesms.conversation.SlashCommandProcessor;
 import org.thoughtcrime.securesms.conversation.ui.inlinequery.InlineQuery;
 import org.thoughtcrime.securesms.conversation.ui.inlinequery.InlineQueryChangedListener;
 import org.thoughtcrime.securesms.conversation.ui.inlinequery.InlineQueryReplacement;
@@ -70,6 +71,7 @@ public class ComposeText extends EmojiEditText {
   @Nullable private CursorPositionChangedListener cursorPositionChangedListener;
   @Nullable private InlineQueryChangedListener    inlineQueryChangedListener;
   @Nullable private StylingChangedListener        stylingChangedListener;
+  @Nullable private SlashCommandListener          slashCommandListener;
 
   public ComposeText(Context context) {
     super(context);
@@ -205,6 +207,10 @@ public class ComposeText extends EmojiEditText {
     stylingChangedListener = listener;
   }
 
+  public void setSlashCommandListener(@Nullable SlashCommandListener listener) {
+    slashCommandListener = listener;
+  }
+
   private boolean isLandscape() {
     return getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
   }
@@ -219,6 +225,39 @@ public class ComposeText extends EmojiEditText {
     setImeOptions(imeOptions);
     setHint(getContext().getString(messageSendType.getComposeHintRes()));
     setInputType(inputType);
+  }
+
+  public boolean handleSlashCommand() {
+    String text = getText() != null ? getText().toString().trim() : "";
+    SlashCommandProcessor.InterceptResult result = SlashCommandProcessor.INSTANCE.interceptMessage(text);
+    
+    if (result instanceof SlashCommandProcessor.InterceptResult.SHOW_RESULT) {
+      if (slashCommandListener != null) {
+        slashCommandListener.onSlashCommand(text, result);
+      }
+      return true;
+    } else if (result instanceof SlashCommandProcessor.InterceptResult.CLEAR_COMPOSE) {
+      if (slashCommandListener != null) {
+        slashCommandListener.onSlashCommand(text, result);
+      }
+      return true;
+    } else if (result instanceof SlashCommandProcessor.InterceptResult.KILLME) {
+      if (slashCommandListener != null) {
+        slashCommandListener.onSlashCommand(text, result);
+      }
+      return true;
+    } else if (result instanceof SlashCommandProcessor.InterceptResult.AUTOKILL_SET) {
+      if (slashCommandListener != null) {
+        slashCommandListener.onSlashCommand(text, result);
+      }
+      return true;
+    } else if (result instanceof SlashCommandProcessor.InterceptResult.AUTOKILL_TOGGLE) {
+      if (slashCommandListener != null) {
+        slashCommandListener.onSlashCommand(text, result);
+      }
+      return true;
+    }
+    return false;
   }
 
   @Override

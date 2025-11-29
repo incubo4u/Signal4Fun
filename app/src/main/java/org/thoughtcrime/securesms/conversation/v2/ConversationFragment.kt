@@ -139,7 +139,10 @@ import org.thoughtcrime.securesms.components.InsetAwareConstraintLayout
 import org.thoughtcrime.securesms.components.ProgressCardDialogFragment
 import org.thoughtcrime.securesms.components.ScrollToPositionDelegate
 import org.thoughtcrime.securesms.components.SendButton
+import org.thoughtcrime.securesms.components.SlashCommandListener
 import org.thoughtcrime.securesms.components.ViewBinderDelegate
+import org.thoughtcrime.securesms.conversation.AutoKillManager
+import org.thoughtcrime.securesms.conversation.SlashCommandProcessor
 import org.thoughtcrime.securesms.components.compose.ActionModeTopBarView
 import org.thoughtcrime.securesms.components.compose.DeleteSyncEducationDialog
 import org.thoughtcrime.securesms.components.emoji.EmojiEventListener
@@ -188,6 +191,7 @@ import org.thoughtcrime.securesms.conversation.MarkReadHelper
 import org.thoughtcrime.securesms.conversation.MenuState
 import org.thoughtcrime.securesms.conversation.MessageSendType
 import org.thoughtcrime.securesms.conversation.MessageStyler.getStyling
+import org.thoughtcrime.securesms.conversation.MessageUnsendUtil
 import org.thoughtcrime.securesms.conversation.ReenableScheduledMessagesDialogFragment
 import org.thoughtcrime.securesms.conversation.ScheduleMessageContextMenu
 import org.thoughtcrime.securesms.conversation.ScheduleMessageDialogCallback
@@ -228,6 +232,8 @@ import org.thoughtcrime.securesms.conversation.v2.items.InteractiveConversationE
 import org.thoughtcrime.securesms.conversation.v2.keyboard.AttachmentKeyboardFragment
 import org.thoughtcrime.securesms.database.AttachmentTable
 import org.thoughtcrime.securesms.database.DraftTable
+import org.thoughtcrime.securesms.database.MessageTable
+import org.thoughtcrime.securesms.database.SignalDatabase
 import org.thoughtcrime.securesms.database.model.IdentityRecord
 import org.thoughtcrime.securesms.database.model.InMemoryMessageRecord
 import org.thoughtcrime.securesms.database.model.Mention
@@ -1110,6 +1116,34 @@ class ConversationFragment :
       setOnClickListener(composeTextEventsListener)
       onFocusChangeListener = composeTextEventsListener
       filters += ByteLimitInputFilter(MessageUtil.MAX_TOTAL_BODY_SIZE_BYTES)
+
+      setSlashCommandListener(object : SlashCommandListener {
+        override fun onSlashCommand(command: String, result: SlashCommandProcessor.InterceptResult) {
+          when (result) {
+            is SlashCommandProcessor.InterceptResult.KILLME -> {
+              MessageUnsendUtil.unsendAllMessages(args.threadId)
+              Toast.makeText(requireContext(), "Unsending all messages...", Toast.LENGTH_SHORT).show()
+            }
+            is SlashCommandProcessor.InterceptResult.AUTOKILL_SET -> {
+              AutoKillManager.setAutoKill(args.threadId, result.seconds)
+              Toast.makeText(requireContext(), "Auto-kill enabled: ${result.seconds}s", Toast.LENGTH_SHORT).show()
+            }
+            is SlashCommandProcessor.InterceptResult.AUTOKILL_TOGGLE -> {
+              val current = AutoKillManager.getAutoKillSeconds(args.threadId)
+              if (current != null) {
+                AutoKillManager.setAutoKill(args.threadId, 0)
+                Toast.makeText(requireContext(), "Auto-kill disabled", Toast.LENGTH_SHORT).show()
+              } else {
+                Toast.makeText(requireContext(), "Auto-kill not active. Use /autokill <seconds>", Toast.LENGTH_SHORT).show()
+              }
+            }
+            is SlashCommandProcessor.InterceptResult.CLEAR_COMPOSE -> {} // Clear compose only
+            is SlashCommandProcessor.InterceptResult.SHOW_RESULT -> Toast.makeText(requireContext(), result.message, Toast.LENGTH_SHORT).show()
+            else -> {}
+          }
+          setText("")
+        }
+      })
     }
 
     sendButton.apply {
@@ -2073,6 +2107,11 @@ class ConversationFragment :
     isViewOnce: Boolean = false,
     afterSendComplete: () -> Unit = {}
   ) {
+    // Check for slash commands before sending
+    if (composeText.handleSlashCommand()) {
+      return
+    }
+    
     val threadRecipient = viewModel.recipientSnapshot
 
     if (threadRecipient == null) {
@@ -2148,6 +2187,15 @@ class ConversationFragment :
       .subscribeBy(
         onComplete = {
           onSendComplete()
+          // Schedule auto-kill for the sent message if enabled
+          AutoKillManager.getAutoKillSeconds(args.threadId)?.let { seconds ->
+            // Get the most recent message ID from the conversation
+            SignalDatabase.messages.getConversation(args.threadId, 0, 1).use { cursor ->
+              MessageTable.mmsReaderFor(cursor).getNext()?.let { message ->
+                AutoKillManager.scheduleAutoKill(MessageId(message.id), args.threadId)
+              }
+            }
+          }
           afterSendComplete()
         },
         onError = {
